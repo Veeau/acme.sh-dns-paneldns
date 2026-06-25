@@ -1,6 +1,6 @@
 # acme.sh DNS API hook for PanelDNS
 
-[![Latest Release](https://img.shields.io/github/v/release/hostingsimple/acme.sh-dns-paneldns)](https://github.com/hostingsimple/acme.sh-dns-paneldns/releases/latest) [![Release](https://github.com/hostingsimple/acme.sh-dns-paneldns/actions/workflows/test.yml/badge.svg)](https://github.com/hostingsimple/acme.sh-dns-paneldns/actions/workflows/test.yml) [![License](https://img.shields.io/github/license/hostingsimple/acme.sh-dns-paneldns)](LICENSE) ![acme.sh](https://img.shields.io/badge/acme.sh-DNS--01-orange)
+[![Tests](https://github.com/hostingsimple/acme.sh-dns-paneldns/actions/workflows/test.yml/badge.svg)](https://github.com/hostingsimple/acme.sh-dns-paneldns/actions/workflows/test.yml) [![License](https://img.shields.io/github/license/hostingsimple/acme.sh-dns-paneldns)](LICENSE) ![acme.sh](https://img.shields.io/badge/acme.sh-DNS--01-orange)
 
 Lets [acme.sh](https://github.com/acmesh-official/acme.sh) complete the ACME DNS-01 challenge using [PanelDNS](https://paneldns.com) as the DNS provider. Works for wildcard certificates (`*.example.com`) and servers that cannot receive inbound HTTP traffic.
 
