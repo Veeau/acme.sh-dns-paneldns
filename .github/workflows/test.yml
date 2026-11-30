@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   shellcheck:
     name: ShellCheck
@@ -18,4 +21,20 @@ jobs:
         with:
           scandir: '.'
           severity: warning
-          additional_files: 'dns_paneldns.sh'
+
+  stub-tests:
+    name: Hook tests (${{ matrix.shell }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # acme.sh runs hooks under whatever sh the host has: dash on Debian/Ubuntu,
+        # bash elsewhere, busybox ash on Alpine.
+        shell: [dash, bash, "busybox sh"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install shells
+        run: sudo apt-get update && sudo apt-get install -y dash busybox
+
+      - name: Run tests against the local API stub
+        run: ${{ matrix.shell }} tests/run.sh
