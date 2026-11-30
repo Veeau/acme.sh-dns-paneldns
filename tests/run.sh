@@ -98,6 +98,7 @@ fresh() {
   # fresh <zones-json>: new stub state, empty acme.sh config, default env
   control reset "{\"zones\": $1}" >/dev/null
   rm -f "$ACCOUNT_CONF_PATH" "$DOMAIN_CONF" "$TEST_LOG"
+  # shellcheck disable=SC2034 # read by the sourced dns_paneldns.sh hook
   PANELDNS_URL="$STUB/"
   PANELDNS_TOKEN="1|pdns_test"
   unset PANELDNS_TTL
@@ -173,6 +174,7 @@ dns_paneldns_add "_acme-challenge.example.com" "$V2"
 check "TTL: saved value is reused on renewal" eq "$(ttl_of "$V2")" 300
 
 fresh '["example.com"]'
+# shellcheck disable=SC2034 # read by the sourced dns_paneldns.sh hook
 PANELDNS_TTL=abc
 dns_paneldns_add "_acme-challenge.example.com" "$V1" 2>/dev/null
 check "TTL: non-numeric value is rejected" eq "$?" 1
@@ -223,6 +225,7 @@ check "bad token: add fails" eq "$?" 1
 check "bad token: PanelDNS error is shown" eq "$(grep -c 'HTTP 401' "$TEST_LOG")" 1
 
 fresh '["example.com"]'
+# shellcheck disable=SC2034 # read by the sourced dns_paneldns.sh hook
 PANELDNS_TOKEN=""
 dns_paneldns_add "_acme-challenge.example.com" "$V1" 2>/dev/null
 check "missing token: add fails" eq "$?" 1
