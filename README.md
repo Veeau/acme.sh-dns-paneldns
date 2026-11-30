@@ -9,14 +9,16 @@ Lets [acme.sh](https://github.com/acmesh-official/acme.sh) complete the ACME DNS
 - A [PanelDNS](https://paneldns.com) account with your zone(s) added
 - An API token with scopes: `zones:read`, `records:read`, `records:write`
   - Create one at **Dashboard → API Tokens** (or `https://app.paneldns.com/api-tokens`)
+  - Tokens look like `12|pdns_…`; keep the single quotes when you export one, because `|` is the shell's pipe character
+  - If your organisation requires approval for record changes, use a token whose user can write records without approval: a queued change (HTTP 202) cannot pass the challenge, so the hook reports it as an error
 - [acme.sh](https://github.com/acmesh-official/acme.sh) installed
 
 ## Installation
 
 ```sh
-# Clone this repo and copy the hook into acme.sh's dnsapi directory
-curl -o ~/.acme.sh/dnsapi/dns_paneldns.sh \
-  https://raw.githubusercontent.com/Veeau/acme.sh-dns-paneldns/main/dns_paneldns.sh
+# Copy the hook into acme.sh's dnsapi directory
+curl -fsSL -o ~/.acme.sh/dnsapi/dns_paneldns.sh \
+  https://raw.githubusercontent.com/hostingsimple/acme.sh-dns-paneldns/main/dns_paneldns.sh
 chmod +x ~/.acme.sh/dnsapi/dns_paneldns.sh
 ```
 
@@ -24,10 +26,10 @@ chmod +x ~/.acme.sh/dnsapi/dns_paneldns.sh
 
 ```sh
 export PANELDNS_URL="https://app.paneldns.com"
-export PANELDNS_TOKEN="dnsm_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+export PANELDNS_TOKEN='12|pdns_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
 
-# Issue a wildcard certificate
-acme.sh --issue --dns dns_paneldns -d "*.example.com" -d "example.com"
+# Issue a certificate for the apex and the wildcard
+acme.sh --issue --dns dns_paneldns -d "example.com" -d "*.example.com"
 
 # Install to nginx and auto-reload on renewal
 acme.sh --install-cert -d "*.example.com" \
@@ -36,7 +38,9 @@ acme.sh --install-cert -d "*.example.com" \
   --reloadcmd      "systemctl reload nginx"
 ```
 
-Credentials are saved to acme.sh's account config after the first run — you don't need to re-export them on subsequent renewals.
+`PANELDNS_URL`, `PANELDNS_TOKEN` and `PANELDNS_TTL` (if set) are saved to acme.sh's account config after the first run, so renewals don't need them exported again.
+
+`example.com` and `*.example.com` both validate at `_acme-challenge.example.com`, so acme.sh adds two TXT records there. The hook remembers each record's ID by name and value, and each cleanup deletes only its own record. If the ID is not remembered, cleanup finds the record by its value, reading every page of the zone's records.
 
 ## Environment variables
 
@@ -44,7 +48,7 @@ Credentials are saved to acme.sh's account config after the first run — you do
 |---|---|---|
 | `PANELDNS_URL` | Yes | Base URL of your PanelDNS instance, e.g. `https://app.paneldns.com` |
 | `PANELDNS_TOKEN` | Yes | Bearer token with `zones:read records:read records:write` scopes |
-| `PANELDNS_TTL` | No | TTL for the challenge TXT record (default: `60`) |
+| `PANELDNS_TTL` | No | TTL of the challenge TXT record in seconds (default `60`). Values outside PanelDNS's 60–86400 range are clamped |
 
 ## Self-hosted PanelDNS
 
@@ -61,6 +65,19 @@ These panels use acme.sh internally. To route their built-in cert automation thr
 1. Place `dns_paneldns.sh` in the panel's acme.sh dnsapi directory
 2. Configure the panel to use `dns_paneldns` as the DNS hook
 3. Set `PANELDNS_URL` and `PANELDNS_TOKEN` in the panel's acme.sh environment
+
+## How the zone is found
+
+The hook asks PanelDNS for each parent of the challenge name in turn (`GET /api/v1/zones?name=…`, exact match), longest first. A sub-zone you hold in PanelDNS (`sub.example.com`) wins over its parent. With `--challenge-alias` the record goes in the alias domain's zone, which must also be in PanelDNS.
+
+## Development
+
+```sh
+sh tests/run.sh      # needs curl and python3; set PYTHON=python if python3 is not on PATH
+shellcheck dns_paneldns.sh tests/*.sh
+```
+
+`tests/run.sh` loads the hook with small stand-ins for the acme.sh helpers it calls (`tests/acme_shim.sh`) and runs it against an in-memory stub of the PanelDNS API (`tests/stub_server.py`). It never contacts a real PanelDNS.
 
 ## License
 
