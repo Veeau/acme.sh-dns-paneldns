@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """In-memory stand-in for the PanelDNS v1 API endpoints dns_paneldns.sh uses.
 
-Follows PanelDNS 3.152.0:
+Follows PanelDNS 3.152.0, and DUP-RECORD-02 for the duplicate refusal:
   GET    /api/v1/zones?name=<zone>          exact, case-insensitive match; no trailing dot
   GET    /api/v1/zones/{id}/records         per_page 1-500 (default 200), page; data + meta
   POST   /api/v1/zones/{id}/records         name/type/content/ttl, ttl 60-86400 else 422;
-                                            duplicate name+type+content is 422; 201 on success
+                                            duplicate name+type+content is 422 with
+                                            "reason":"duplicate_record" and "record_id";
+                                            201 on success
   DELETE /api/v1/zones/{id}/records/{rid}   200 {"ok":true,"data":null}; 404 if unknown
 
 Test-only control endpoints (no auth):
@@ -14,6 +16,12 @@ Test-only control endpoints (no auth):
   POST /_reset      {"zones": ["example.com", ...]} -> clears records and log
   POST /_seed       {"zone": "example.com", "records": [{"name","type","content"}, ...]}
   POST /_config     {"queue_writes": true} -> record writes answer 202 (approval workflow)
+                    {"lose_next_create": true} -> the next create is stored, then the
+                        connection is closed with no response (a lost response)
+                    {"legacy_duplicate": true} -> a duplicate is 422 without reason/record_id
+                        (PanelDNS before DUP-RECORD-02)
+                    {"refuse_create": {"error": "...", "reason": "..."}} -> every create is
+                        422 with that body ("reason" optional)
   POST /_shutdown   stops the server (portable cleanup; kill does not reach it on Windows)
 
 Usage: stub_server.py <port-file>   (binds 127.0.0.1 on a free port and writes it to <port-file>)
@@ -27,7 +35,8 @@ from urllib.parse import parse_qs, urlsplit
 
 TOKEN = "1|pdns_test"
 
-STATE = {"zones": {}, "records": {}, "next_id": 1000, "log": [], "queue_writes": False}
+CONFIG_DEFAULTS = {"queue_writes": False, "lose_next_create": False, "legacy_duplicate": False, "refuse_create": None}
+STATE = {"zones": {}, "records": {}, "next_id": 1000, "log": [], **CONFIG_DEFAULTS}
 LOCK = threading.Lock()
 
 
@@ -36,7 +45,7 @@ def reset(zones):
     STATE["records"] = {}
     STATE["next_id"] = 1000
     STATE["log"] = []
-    STATE["queue_writes"] = False
+    STATE.update(CONFIG_DEFAULTS)
 
 
 def add_record(zone_id, name, rtype, content, ttl=3600):
@@ -156,13 +165,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(422, "The ttl field must be between 60 and 86400.")
         if data["name"].endswith("."):
             return self.fail(422, "Record name must be relative to the zone.")
+        if STATE["refuse_create"]:
+            return self.send(422, {"ok": False, "code": 422, **STATE["refuse_create"]})
         for r in STATE["records"].values():
             if (r["zone_id"], r["name"], r["type"], r["content"]) == (zone_id, data["name"], data["type"], data["content"]):
-                return self.fail(422, "The zone already has this record.")
+                msg = ("This zone already has the record %s %s %s. A zone holds each record once: "
+                       "edit the existing record to change its TTL." % (data["name"], data["type"], data["content"]))
+                if STATE["legacy_duplicate"]:
+                    return self.fail(422, msg)
+                return self.send(422, {"ok": False, "error": msg, "code": 422,
+                                       "reason": "duplicate_record", "record_id": r["id"]})
         if STATE["queue_writes"]:
             return self.send(202, {"ok": True, "data": {"pending_change_id": 7, "action": "create", "status": "pending"},
                                    "message": "Submitted for approval."})
         rec = add_record(zone_id, data["name"], data["type"], data["content"], ttl)
+        if STATE["lose_next_create"]:
+            # Stored, but the client never hears back: no status line, connection closed.
+            STATE["lose_next_create"] = False
+            self.close_connection = True
+            return None
         return self.send(201, {"ok": True, "data": rec})
 
     def delete_record(self, zone_id, rid):
@@ -198,7 +219,9 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return None
         if name == "_config" and method == "POST":
-            STATE["queue_writes"] = bool(payload.get("queue_writes"))
+            for key in CONFIG_DEFAULTS:
+                if key in payload:
+                    STATE[key] = payload[key]
             return self.send(200, {"ok": True})
         return self.fail(404, "Not found.")
 

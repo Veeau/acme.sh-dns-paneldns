@@ -55,6 +55,18 @@ dns_paneldns_add() {
     _err "PanelDNS: the record was queued for approval (HTTP 202), so the challenge cannot pass. Use a token whose user can write records without approval."
     return 1
   fi
+  if [ "$_paneldns_code" = "422" ]; then
+    # The zone may already hold this record: an earlier add whose response was lost
+    # (a timeout, a dropped connection) created it, and acme.sh is trying again.
+    _add_error="$(_paneldns_error_message)"
+    if _paneldns_adopt_duplicate "$_zone_id" "$txtvalue"; then
+      _savedomainconf "$(_paneldns_cache_key "$fulldomain" "$txtvalue")" "$_zone_id:$_record_id"
+      _info "PanelDNS: TXT record already present (id=$_record_id); using it"
+      return 0
+    fi
+    _err "PanelDNS: failed to create TXT record for $fulldomain (HTTP 422): $_add_error"
+    return 1
+  fi
   if [ "$_paneldns_code" != "201" ] && [ "$_paneldns_code" != "200" ]; then
     _err "PanelDNS: failed to create TXT record for $fulldomain (HTTP $_paneldns_code): $(_paneldns_error_message)"
     return 1
@@ -260,6 +272,33 @@ _paneldns_find_txt_ids() {
   done
   _debug "PanelDNS: matching record IDs" "$_found_ids"
   return 0
+}
+
+# After a 422 to the add of TXT value $2 in zone $1, sets _record_id to the record the
+# zone already holds with that value and returns 0, or returns 1 when the 422 is any
+# other refusal. PanelDNS names a duplicate with "reason":"duplicate_record" and its
+# "record_id"; without them (older PanelDNS), the zone's records are searched for the
+# value: a challenge value is a fresh random digest, so a TXT record holding it is the
+# one an earlier add made, never someone else's.
+_paneldns_adopt_duplicate() {
+  _record_id=""
+  _dup_body="$(printf '%s' "$_paneldns_response" | sed 's/": */":/g')"
+  _dup_reason="$(printf '%s' "$_dup_body" | _egrep_o '"reason":"[^"]*"' | _head_n 1 | cut -d '"' -f 4)"
+  if [ -n "$_dup_reason" ] && [ "$_dup_reason" != "duplicate_record" ]; then
+    return 1
+  fi
+  if [ "$_dup_reason" = "duplicate_record" ]; then
+    _record_id="$(printf '%s' "$_dup_body" | _egrep_o '"record_id":[0-9]+' | _head_n 1 | cut -d : -f 2)"
+    if [ -n "$_record_id" ]; then
+      return 0
+    fi
+  fi
+  _paneldns_find_txt_ids "$1" "$2" || return 1
+  for _id in $_found_ids; do
+    _record_id="$_id"
+    return 0
+  done
+  return 1
 }
 
 # Deletes record $2 in zone $1. A 404 means it is already gone.

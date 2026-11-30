@@ -42,6 +42,8 @@ acme.sh --install-cert -d "*.example.com" \
 
 `example.com` and `*.example.com` both validate at `_acme-challenge.example.com`, so acme.sh adds two TXT records there. The hook remembers each record's ID by name and value, and each cleanup deletes only its own record. If the ID is not remembered, cleanup finds the record by its value, reading every page of the zone's records.
 
+If an add is retried after its response was lost (the record was created, but the request timed out), PanelDNS refuses the second add as a duplicate (`422`, `"reason": "duplicate_record"` with the existing `record_id`). The hook adopts that record, so the retry succeeds and cleanup deletes it. Against a PanelDNS that sends no `reason`, it finds the record by its value instead: a challenge value is a fresh random digest, so a TXT record holding it is the hook's own. Any other `422` is still an error.
+
 ## Environment variables
 
 | Variable | Required | Description |
@@ -78,6 +80,11 @@ shellcheck dns_paneldns.sh tests/*.sh
 ```
 
 `tests/run.sh` loads the hook with small stand-ins for the acme.sh helpers it calls (`tests/acme_shim.sh`) and runs it against an in-memory stub of the PanelDNS API (`tests/stub_server.py`). It never contacts a real PanelDNS.
+
+## Changes
+
+- **0.1.1**: a retried add adopts the TXT record an earlier, lost request created, instead of failing on PanelDNS's duplicate `422`; cleanup deletes it.
+- **0.1.0**: cleanup removes the right record for apex + wildcard, `PANELDNS_TTL`, paging.
 
 ## License
 

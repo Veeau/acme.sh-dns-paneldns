@@ -211,7 +211,50 @@ control seed "{\"zone\": \"example.com\", \"records\": [{\"name\": \"_acme-chall
 dns_paneldns_rm "_acme-challenge.example.com" "$V1"
 check "quoted content: record found and deleted" eq "$(txt_at _acme-challenge)" ""
 
-# ── 7. errors ────────────────────────────────────────────────────────────────
+# ── 7. a retried add after a lost response adopts the record ────────────────
+fresh '["example.com"]'
+control config '{"lose_next_create": true}' >/dev/null
+dns_paneldns_add "_acme-challenge.example.com" "$V1" 2>/dev/null
+check "lost response: first add fails" eq "$?" 1
+check "lost response: the record was stored all the same" eq "$(txt_at _acme-challenge)" "$V1"
+dns_paneldns_add "_acme-challenge.example.com" "$V1"
+check "lost response: retried add succeeds" eq "$?" 0
+check "lost response: retry added no second record" eq "$(txt_at _acme-challenge)" "$V1"
+check "lost response: adopted by record_id, no record listing" eq "$(control log | grep -c 'records?')" 0
+check "lost response: adopted ID cached" eq "$(_readdomainconf "$(_paneldns_cache_key "_acme-challenge.example.com" "$V1")")" "1:1001"
+dns_paneldns_rm "_acme-challenge.example.com" "$V1"
+check "lost response: rm succeeds" eq "$?" 0
+check "lost response: no TXT record left behind" eq "$(txt_at _acme-challenge)" ""
+check "lost response: exactly one DELETE" eq "$(control log | grep -o '"DELETE ' | wc -l | tr -d ' ')" 1
+
+# Same against a PanelDNS that answers a duplicate without reason/record_id.
+fresh '["example.com"]'
+control config '{"lose_next_create": true, "legacy_duplicate": true}' >/dev/null
+dns_paneldns_add "_acme-challenge.example.com" "$V1" 2>/dev/null
+dns_paneldns_add "_acme-challenge.example.com" "$V2"
+dns_paneldns_add "_acme-challenge.example.com" "$V1"
+check "legacy duplicate: retried add succeeds" eq "$?" 0
+check "legacy duplicate: found by value with one record listing" eq "$(control log | grep -c 'records?')" 1
+dns_paneldns_rm "_acme-challenge.example.com" "$V1"
+check "legacy duplicate: rm removed only the adopted record" eq "$(txt_at _acme-challenge)" "$V2"
+check "legacy duplicate: exactly one DELETE" eq "$(control log | grep -o '"DELETE ' | wc -l | tr -d ' ')" 1
+
+# Any other 422 is still an error.
+fresh '["example.com"]'
+control config '{"refuse_create": {"error": "Record type TXT is not allowed on this package.", "reason": "type_not_allowed"}}' >/dev/null
+dns_paneldns_add "_acme-challenge.example.com" "$V1" 2>/dev/null
+check "other 422 with a reason: add fails" eq "$?" 1
+check "other 422 with a reason: PanelDNS error is shown" eq "$(grep -c 'HTTP 422): Record type TXT is not allowed' "$TEST_LOG")" 1
+check "other 422 with a reason: no record listing" eq "$(control log | grep -c 'records?')" 0
+
+fresh '["example.com"]'
+control config '{"refuse_create": {"error": "Record limit reached."}}' >/dev/null
+dns_paneldns_add "_acme-challenge.example.com" "$V1" 2>/dev/null
+check "other 422 without a reason: add fails" eq "$?" 1
+check "other 422 without a reason: PanelDNS error is shown" eq "$(grep -c 'HTTP 422): Record limit reached.' "$TEST_LOG")" 1
+check "other 422 without a reason: nothing cached" eq "$(cat "$DOMAIN_CONF" 2>/dev/null | grep -c PANELDNS_RECORD)" 0
+
+# ── 8. errors ────────────────────────────────────────────────────────────────
 fresh '["example.com"]'
 control config '{"queue_writes": true}' >/dev/null
 dns_paneldns_add "_acme-challenge.example.com" "$V1" 2>/dev/null
