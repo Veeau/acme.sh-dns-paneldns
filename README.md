@@ -92,6 +92,7 @@ shellcheck dns_paneldns.sh tests/*.sh
 
 ## Changes
 
+- **0.1.2**: an error from a token limited to other records (PanelDNS `token_restricted`) now says so and points to the ACME DNS-01 preset; the README recommends that preset (PanelDNS 3.159.0+).
 - **0.1.1**: a retried add adopts the TXT record an earlier, lost request created, instead of failing on PanelDNS's duplicate `422`; cleanup deletes it.
 - **0.1.0**: cleanup removes the right record for apex + wildcard, `PANELDNS_TTL`, paging.
 
