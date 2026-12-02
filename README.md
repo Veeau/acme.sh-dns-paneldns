@@ -7,8 +7,13 @@ Lets [acme.sh](https://github.com/acmesh-official/acme.sh) complete the ACME DNS
 ## Prerequisites
 
 - A [PanelDNS](https://paneldns.com) account with your zone(s) added
-- An API token with scopes: `zones:read`, `records:read`, `records:write`
-  - Create one at **Dashboard → API Tokens** (or `https://app.paneldns.com/api-tokens`)
+- An API token. Create it with the **ACME DNS-01** preset (PanelDNS 3.159.0 or later):
+  1. In PanelDNS, go to **Settings → API tokens → New token**
+  2. Under **Access**, choose **ACME DNS-01** and select the zones your certificates are for
+  3. Create it and copy the token; it is shown only once
+  - The preset sets the scopes for you (`zones:read`, `records:read`, `records:write`) and limits the token to the zones you chose. In those zones it can only create and delete TXT records named `_acme-challenge` or `_acme-challenge.<anything>`; it cannot change any other record, and other zones are invisible to it
+  - On PanelDNS before 3.159.0 there are no presets: use a full-scope token with `zones:read`, `records:read` and `records:write`. It still works, but it can change any record in your account
+  - With a CNAME-delegated challenge (`_acme-challenge.example.com CNAME _acme-challenge.other-zone.net`, or `--challenge-alias`), the TXT record is written in the target zone, so the token must reach that zone too: add it to the preset's zones, or use **Chosen zones and records** with a rule for the target zone and the name `_acme-challenge` (TXT, create and delete)
   - Tokens look like `12|pdns_…`; keep the single quotes when you export one, because `|` is the shell's pipe character
   - If your organisation requires approval for record changes, use a token whose user can write records without approval: a queued change (HTTP 202) cannot pass the challenge, so the hook reports it as an error
 - [acme.sh](https://github.com/acmesh-official/acme.sh) installed
@@ -49,8 +54,12 @@ If an add is retried after its response was lost (the record was created, but th
 | Variable | Required | Description |
 |---|---|---|
 | `PANELDNS_URL` | Yes | Base URL of your PanelDNS instance, e.g. `https://app.paneldns.com` |
-| `PANELDNS_TOKEN` | Yes | Bearer token with `zones:read records:read records:write` scopes |
+| `PANELDNS_TOKEN` | Yes | Bearer token, ideally made with the ACME DNS-01 preset (see Prerequisites) |
 | `PANELDNS_TTL` | No | TTL of the challenge TXT record in seconds (default `60`). Values outside PanelDNS's 60–86400 range are clamped |
+
+## When the token lacks access
+
+PanelDNS answers any zone or record outside the token's limits with `404`, as if it did not exist, so "no zone found" can also mean the token was not given that zone. A write that the token's rules refuse on a zone it can see (for example anything other than an `_acme-challenge` TXT record) answers `403` with `{"reason":"token_restricted"}`; the hook then prints the PanelDNS message followed by a `token_restricted` hint. Restrictions are fixed when a token is created, so make a new token that covers the zone and update `PANELDNS_TOKEN`.
 
 ## Self-hosted PanelDNS
 
@@ -83,6 +92,7 @@ shellcheck dns_paneldns.sh tests/*.sh
 
 ## Changes
 
+- **0.1.2**: an error from a token limited to other records (PanelDNS `token_restricted`) now says so and points to the ACME DNS-01 preset; the README recommends that preset (PanelDNS 3.159.0+).
 - **0.1.1**: a retried add adopts the TXT record an earlier, lost request created, instead of failing on PanelDNS's duplicate `422`; cleanup deletes it.
 - **0.1.0**: cleanup removes the right record for apex + wildcard, `PANELDNS_TTL`, paging.
 

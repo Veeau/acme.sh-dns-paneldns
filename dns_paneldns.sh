@@ -5,7 +5,7 @@ Site: paneldns.com
 Docs: github.com/hostingsimple/acme.sh-dns-paneldns
 Options:
  PANELDNS_URL Base URL of your PanelDNS instance, e.g. https://app.paneldns.com
- PANELDNS_TOKEN API token with scopes zones:read records:read records:write
+ PANELDNS_TOKEN API token. Create it with the "ACME DNS-01" preset in PanelDNS 3.159.0+ (Settings > API tokens), limited to your zones; older PanelDNS: scopes zones:read records:read records:write
  PANELDNS_TTL TTL of the challenge TXT record in seconds. Optional, default 60, range 60-86400
 Issues: github.com/hostingsimple/acme.sh-dns-paneldns/issues
 '
@@ -144,7 +144,7 @@ _paneldns_load_config() {
     return 1
   fi
   if [ -z "$PANELDNS_TOKEN" ]; then
-    _err "PANELDNS_TOKEN is not set. Create an API token in PanelDNS with scopes zones:read, records:read and records:write."
+    _err "PANELDNS_TOKEN is not set. Create an API token in PanelDNS with the \"ACME DNS-01\" preset (PanelDNS 3.159.0 or later), or with scopes zones:read, records:read and records:write on older versions."
     return 1
   fi
 
@@ -226,7 +226,7 @@ _paneldns_find_zone() {
     _candidate="${_candidate#*.}"
   done
 
-  _err "PanelDNS: no zone found for $1; check the zone exists in PanelDNS and the token's organisation owns it"
+  _err "PanelDNS: no zone found for $1; check the zone exists in PanelDNS, the token's organisation owns it, and the token is allowed to see it (a token made with the ACME DNS-01 preset only sees the zones it was given, and a CNAME-delegated challenge also needs the target zone)"
   return 1
 }
 
@@ -356,6 +356,10 @@ _paneldns_first_id() {
 _paneldns_error_message() {
   _msg="$(printf '%s' "$_paneldns_response" | _egrep_o '"(error|message)": *"[^"]*"' | _head_n 1 | cut -d '"' -f 4)"
   printf '%s' "${_msg:-$_paneldns_response}"
+  # A 403 with "reason":"token_restricted" means the token's zone/record limits refused the call.
+  if _contains "$_paneldns_response" 'token_restricted'; then
+    printf '%s' " (token_restricted: this API token is limited to certain zones and records; create it with the \"ACME DNS-01\" preset for the zone being validated, and for the CNAME target zone if the challenge is delegated)"
+  fi
 }
 
 # Domain-conf key for the record created for FQDN $1 with value $2.

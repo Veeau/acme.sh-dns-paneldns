@@ -278,6 +278,13 @@ dns_paneldns_add "_acme-challenge.example.com" "$V1"
 check "credentials saved: URL without trailing slash" eq "$(_readaccountconf_mutable PANELDNS_URL)" "$STUB"
 check "credentials saved: token" eq "$(_readaccountconf_mutable PANELDNS_TOKEN)" "1|pdns_test"
 
+_paneldns_response='{"ok":false,"error":"This token may not create a A record named www in this zone.","code":403,"reason":"token_restricted"}'
+_tr_msg="$(_paneldns_error_message)"
+check "token_restricted: message keeps PanelDNS error" eq "$(printf '%s' "$_tr_msg" | grep -c 'may not create')" 1
+check "token_restricted: message names the ACME DNS-01 preset" eq "$(printf '%s' "$_tr_msg" | grep -c 'ACME DNS-01')" 1
+_paneldns_response='{"ok":false,"error":"Zone not found.","code":404}'
+check "plain error: message unchanged" eq "$(_paneldns_error_message)" "Zone not found."
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
